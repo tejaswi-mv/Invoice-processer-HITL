@@ -1,0 +1,129 @@
+{
+  "sample_invoices": [
+    {
+      "description": "Normal invoice - will PASS matching",
+      "invoice_id": "INV-2024-001",
+      "vendor_name": "Acme Corporation",
+      "vendor_tax_id": "TAX-123456789",
+      "invoice_date": "2024-01-15",
+      "due_date": "2024-02-15",
+      "amount": 15000.00,
+      "currency": "USD",
+      "line_items": [
+        {
+          "desc": "Consulting Services - January",
+          "qty": 100,
+          "unit_price": 150.00,
+          "total": 15000.00
+        }
+      ],
+      "attachments": [
+        "invoice_001.pdf"
+      ]
+    },
+    {
+      "description": "Mismatched invoice - will FAIL matching and trigger HITL",
+      "invoice_id": "INV-2024-002",
+      "vendor_name": "Tech Solutions Inc",
+      "vendor_tax_id": "TAX-987654321",
+      "invoice_date": "2024-01-20",
+      "due_date": "2024-02-20",
+      "amount": 25000.00,
+      "currency": "USD",
+      "line_items": [
+        {
+          "desc": "Software Development",
+          "qty": 50,
+          "unit_price": 400.00,
+          "total": 20000.00
+        },
+        {
+          "desc": "Project Management",
+          "qty": 25,
+          "unit_price": 200.00,
+          "total": 5000.00
+        }
+      ],
+      "attachments": [
+        "invoice_002.pdf",
+        "timesheet.xlsx"
+      ],
+      "notes": "This invoice has a 20% discrepancy that will trigger HITL review"
+    },
+    {
+      "description": "Small invoice - will auto-approve",
+      "invoice_id": "INV-2024-003",
+      "vendor_name": "Office Supplies Co",
+      "vendor_tax_id": "TAX-111222333",
+      "invoice_date": "2024-01-25",
+      "due_date": "2024-02-25",
+      "amount": 500.00,
+      "currency": "USD",
+      "line_items": [
+        {
+          "desc": "Office Supplies",
+          "qty": 10,
+          "unit_price": 50.00,
+          "total": 500.00
+        }
+      ],
+      "attachments": [
+        "invoice_003.pdf"
+      ]
+    },
+    {
+      "description": "Large invoice - will require escalated approval",
+      "invoice_id": "INV-2024-004",
+      "vendor_name": "Enterprise Systems Ltd",
+      "vendor_tax_id": "TAX-444555666",
+      "invoice_date": "2024-01-30",
+      "due_date": "2024-03-01",
+      "amount": 150000.00,
+      "currency": "USD",
+      "line_items": [
+        {
+          "desc": "Annual Software License",
+          "qty": 1,
+          "unit_price": 100000.00,
+          "total": 100000.00
+        },
+        {
+          "desc": "Implementation Services",
+          "qty": 250,
+          "unit_price": 200.00,
+          "total": 50000.00
+        }
+      ],
+      "attachments": [
+        "invoice_004.pdf",
+        "contract.pdf"
+      ]
+    }
+  ],
+  "test_scenarios": {
+    "happy_path": {
+      "description": "Invoice matches PO, auto-approved, completes without HITL",
+      "use_invoice": "INV-2024-001"
+    },
+    "hitl_accept": {
+      "description": "Invoice fails matching, human ACCEPTS, workflow completes",
+      "use_invoice": "INV-2024-002",
+      "expected_hitl": true,
+      "human_decision": "ACCEPT"
+    },
+    "hitl_reject": {
+      "description": "Invoice fails matching, human REJECTS, workflow ends with manual handoff",
+      "use_invoice": "INV-2024-002",
+      "expected_hitl": true,
+      "human_decision": "REJECT"
+    },
+    "auto_approve": {
+      "description": "Small invoice under threshold, auto-approved",
+      "use_invoice": "INV-2024-003"
+    },
+    "escalated_approval": {
+      "description": "Large invoice requires escalated approval",
+      "use_invoice": "INV-2024-004"
+    }
+  }
+}

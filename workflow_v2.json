@@ -1,0 +1,592 @@
+{
+  "name": "Invoice Processing Spine",
+  "description": "LangGraph invoice processing workflow with 3-way matching, HITL checkpoint/resume, and Bigtool tool selection. Aligned with Analytos framework.",
+  "version": "2.0.0",
+  "model": "LangGraph StateGraph",
+  "provider": "LangChain",
+  
+  "config": {
+    "match_threshold": 0.95,
+    "two_way_tolerance_pct": 5,
+    "three_way_tolerance_pct": 3,
+    "auto_approve_threshold": 10000,
+    "human_review_queue": "human_review_queue",
+    "checkpoint_table": "checkpoints",
+    "default_db": "sqlite:///./demo.db"
+  },
+  
+  "inputs": {
+    "invoice_payload": {
+      "invoice_id": "string",
+      "invoice_number": "string",
+      "invoice_date": "string",
+      "vendor": {
+        "vendor_id": "string",
+        "name": "string",
+        "address": "string",
+        "gstin": "string",
+        "contact": {
+          "name": "string",
+          "email": "string",
+          "phone": "string"
+        }
+      },
+      "buyer": {
+        "buyer_id": "string",
+        "name": "string",
+        "address": "string"
+      },
+      "currency": "string",
+      "po_number": "string",
+      "grn_number": "string",
+      "line_items": [
+        {
+          "line_id": "string",
+          "description": "string",
+          "quantity": "number",
+          "unit": "string",
+          "unit_price": "number",
+          "discount": "number",
+          "tax_rate": "number",
+          "tax_amount": "number",
+          "line_total": "number"
+        }
+      ],
+      "sub_total": "number",
+      "total_tax": "number",
+      "grand_total": "number",
+      "payment_terms": {
+        "term": "string",
+        "due_date": "string"
+      },
+      "attachments": ["string"]
+    }
+  },
+  
+  "object_definitions": [
+    {
+      "id": "obj_001",
+      "name": "invoice_new",
+      "type": "invoice",
+      "direction": "incoming"
+    },
+    {
+      "id": "obj_002",
+      "name": "purchase_order_data",
+      "type": "purchase_order",
+      "direction": "incoming"
+    },
+    {
+      "id": "obj_003",
+      "name": "goods_receipt_data",
+      "type": "goods_receipt",
+      "direction": "incoming"
+    },
+    {
+      "id": "obj_004",
+      "name": "vendor_validation_data",
+      "type": "vendor_validation",
+      "direction": "incoming"
+    },
+    {
+      "id": "obj_005",
+      "name": "matching_result",
+      "type": "matching_result",
+      "direction": "internal"
+    },
+    {
+      "id": "obj_006",
+      "name": "approval_status",
+      "type": "approval_status",
+      "direction": "outgoing"
+    },
+    {
+      "id": "obj_007",
+      "name": "accounting_journal_entry",
+      "type": "journal_entry",
+      "direction": "outgoing"
+    },
+    {
+      "id": "obj_008",
+      "name": "payment_instruction",
+      "type": "payment",
+      "direction": "outgoing"
+    },
+    {
+      "id": "obj_009",
+      "name": "processing_notification",
+      "type": "notification",
+      "direction": "outgoing"
+    },
+    {
+      "id": "obj_010",
+      "name": "audit_log",
+      "type": "audit",
+      "direction": "outgoing"
+    }
+  ],
+  
+  "object_connector_map": {
+    "obj_001": {
+      "connector_id": "connector_invoice_ingest",
+      "action_id": "action_parse_invoice",
+      "bigtool_capability": "ocr",
+      "config": {
+        "parse_mode": "ocr_and_structured",
+        "expected_fields": ["invoice_number", "invoice_date", "po_number", "grn_number", "line_items", "grand_total"]
+      }
+    },
+    "obj_002": {
+      "connector_id": "connector_erp",
+      "action_id": "action_fetch_po",
+      "bigtool_capability": "erp_connector",
+      "config": {
+        "erp_system": "mock_erp",
+        "lookup_by_field": "po_number",
+        "timeout_seconds": 10
+      }
+    },
+    "obj_003": {
+      "connector_id": "connector_warehouse",
+      "action_id": "action_fetch_grn",
+      "bigtool_capability": "erp_connector",
+      "config": {
+        "wms_system": "mock_erp",
+        "lookup_by_field": "grn_number",
+        "include_receipt_line_items": true
+      }
+    },
+    "obj_004": {
+      "connector_id": "connector_vendor_validation",
+      "action_id": "action_validate_vendor",
+      "bigtool_capability": "enrichment",
+      "config": {
+        "validation_rules": ["gstin_format", "vendor_active_status"]
+      }
+    },
+    "obj_005": {
+      "connector_id": "connector_matching_engine",
+      "action_id": "action_compute_match",
+      "bigtool_capability": "internal",
+      "config": {
+        "matching_mode": "auto_detect_2_or_3_way",
+        "tolerances": {
+          "price_tolerance_pct": 5,
+          "quantity_tolerance_pct": 0
+        }
+      }
+    },
+    "obj_006": {
+      "connector_id": "connector_approval_service",
+      "action_id": "action_submit_for_approval",
+      "bigtool_capability": "internal",
+      "config": {
+        "auto_approve_threshold": 95
+      }
+    },
+    "obj_007": {
+      "connector_id": "connector_accounting",
+      "action_id": "action_post_journal_entry",
+      "bigtool_capability": "erp_connector",
+      "config": {
+        "ledger": "accounts_payable",
+        "entry_template": "invoice_to_ap"
+      }
+    },
+    "obj_008": {
+      "connector_id": "connector_payment_gateway",
+      "action_id": "action_initiate_payment",
+      "bigtool_capability": "erp_connector",
+      "config": {
+        "payment_provider": "mock_erp",
+        "preferred_method": "ACH"
+      }
+    },
+    "obj_009": {
+      "connector_id": "connector_notifications",
+      "action_id": "action_send_notification",
+      "bigtool_capability": "notification",
+      "config": {
+        "channels": ["email", "slack"]
+      }
+    },
+    "obj_010": {
+      "connector_id": "connector_audit",
+      "action_id": "action_create_audit_log",
+      "bigtool_capability": "db",
+      "config": {
+        "storage": "sqlite"
+      }
+    }
+  },
+  
+  "spine": [
+    {
+      "id": "INTAKE",
+      "stage_type": "INTAKE",
+      "label": "Accept invoice payload",
+      "execution_mode": "robotic",
+      "agent": "IngestNode",
+      "server": "COMMON",
+      "instructions": "Accept invoice payload, validate schema, persist raw invoice. Extract key fields and validate formats.",
+      "input_objects": ["invoice_new"],
+      "output_objects": ["invoice_new"],
+      "tools": [
+        {"name": "BigtoolPicker", "capability": "storage", "pool_hint": ["s3", "gcs", "local_fs"]},
+        {"name": "DB", "config_ref": "{{DB_CONN}}"}
+      ],
+      "output_schema": {
+        "raw_id": "string",
+        "ingest_ts": "string",
+        "validated": "boolean"
+      },
+      "behavioral_hints": [
+        "Validate or normalize payload schemas",
+        "Ensure data quality and completeness",
+        "Log ingest_time and processor version for traceability"
+      ]
+    },
+    {
+      "id": "UNDERSTAND",
+      "stage_type": "UNDERSTAND",
+      "label": "OCR and parse invoice",
+      "execution_mode": "agentic",
+      "agent": "OcrNlpNode",
+      "server": "ATLAS",
+      "instructions": "Run OCR on attachments, extract text and parse line items, normalize dates/currency. Transform raw data into structured form.",
+      "input_objects": ["invoice_new"],
+      "output_objects": ["invoice_new"],
+      "tools": [
+        {"name": "BigtoolPicker", "capability": "ocr", "pool_hint": ["google_vision", "tesseract", "aws_textract", "ocr_space"]},
+        {"name": "NLPParser", "config_ref": "{{NLP_KEY}}"}
+      ],
+      "output_schema": {
+        "parsed_invoice": {
+          "invoice_text": "string",
+          "parsed_line_items": "array",
+          "detected_pos": "array",
+          "ocr_confidence": "number"
+        }
+      },
+      "behavioral_hints": [
+        "Apply OCR to extract text from images or scanned documents",
+        "Parse PDFs into machine-readable structured data",
+        "Normalize formats and field names",
+        "Provide field-level confidence and source"
+      ]
+    },
+    {
+      "id": "PREPARE",
+      "stage_type": "PREPARE",
+      "label": "Collect reference data and enrich",
+      "execution_mode": "robotic",
+      "agent": "NormalizeEnrichNode",
+      "server": "COMMON/ATLAS",
+      "instructions": "Fetch purchase_order_data from ERP, goods_receipt_data from warehouse, and vendor_validation_data. Normalize vendor name, enrich profile.",
+      "input_objects": ["invoice_new", "purchase_order_data", "goods_receipt_data", "vendor_validation_data"],
+      "output_objects": ["purchase_order_data", "goods_receipt_data", "vendor_validation_data"],
+      "tools": [
+        {"name": "BigtoolPicker", "capability": "erp_connector", "pool_hint": ["sap_sandbox", "netsuite", "mock_erp"]},
+        {"name": "BigtoolPicker", "capability": "enrichment", "pool_hint": ["clearbit", "hunter_io", "vendor_db"]},
+        {"name": "COMMON_utils", "config_ref": "{{COMMON_KEY}}"}
+      ],
+      "output_schema": {
+        "vendor_profile": {"normalized_name": "string", "tax_id": "string", "enrichment_meta": "object", "verified": "boolean"},
+        "normalized_invoice": {"amount": "number", "currency": "string", "line_items": "array"},
+        "matched_pos": "array",
+        "matched_grns": "array",
+        "flags": {"missing_info": "array", "risk_score": "number"}
+      },
+      "behavioral_hints": [
+        "Include source, fetch_time, and version for each supporting object",
+        "When mismatched units/currencies are detected, perform conversions",
+        "If an object is unavailable, flag for manual retrieval",
+        "Keep explicit lineage trace: which field came from which system"
+      ]
+    },
+    {
+      "id": "DECIDE",
+      "stage_type": "DECIDE",
+      "label": "Calculate matching score and branch",
+      "execution_mode": "agentic",
+      "agent": "MatchingNode",
+      "server": "COMMON",
+      "instructions": "Calculate 2-way or 3-way matching score. If goods_receipt_data is available, use 3-way matching. If score >= 95%, route to RECONCILE. If score < 95%, route to CHECKPOINT_HITL.",
+      "input_objects": ["invoice_new", "purchase_order_data", "goods_receipt_data"],
+      "output_objects": ["matching_result"],
+      "tools": [
+        {"name": "MatchEngine", "config_ref": "{{MATCH_KEY}}"},
+        {"name": "COMMON_utils", "config_ref": "{{COMMON_KEY}}"}
+      ],
+      "output_schema": {
+        "match_score": "number",
+        "match_result": "string",
+        "matching_mode": "string",
+        "tolerance_pct": "number",
+        "match_evidence": "object",
+        "line_item_matches": "array",
+        "discrepancies": "array"
+      },
+      "decision_branches": [
+        {
+          "condition": "match_score >= 0.95",
+          "next_stage": "RECONCILE",
+          "note": "Eligible for automated approval"
+        },
+        {
+          "condition": "match_score < 0.95",
+          "next_stage": "CHECKPOINT_HITL",
+          "note": "Requires human review"
+        }
+      ],
+      "behavioral_hints": [
+        "Show step-by-step arithmetic for score calculations",
+        "List which fields matched or deviated (amount, qty, PO number)",
+        "Attach the rule_id(s) that influenced the decision",
+        "Record a decision_trace with timestamps and inputs"
+      ]
+    },
+    {
+      "id": "CHECKPOINT_HITL",
+      "stage_type": "WAIT",
+      "label": "Pause for human review",
+      "execution_mode": "robotic",
+      "agent": "CheckpointNode",
+      "server": "COMMON",
+      "trigger_condition": "matching_result.match_score < 0.95",
+      "instructions": "Persist full state as checkpoint, create review ticket, push to human review queue. Pause workflow until human decision.",
+      "input_objects": ["invoice_new", "matching_result"],
+      "output_objects": ["checkpoint"],
+      "tools": [
+        {"name": "BigtoolPicker", "capability": "db", "pool_hint": ["postgres", "sqlite", "dynamodb"]},
+        {"name": "QueueService", "config_ref": "{{QUEUE_KEY}}"}
+      ],
+      "output_schema": {
+        "checkpoint_id": "string",
+        "review_url": "string",
+        "paused_reason": "string",
+        "wait_condition": "human_decision",
+        "max_wait_seconds": 86400
+      },
+      "behavioral_hints": [
+        "Include explicit wait_condition and max_wait_seconds",
+        "Record all wait entry timestamps",
+        "If wait expires, escalate to manager"
+      ]
+    },
+    {
+      "id": "REVIEW",
+      "stage_type": "REVIEW",
+      "label": "Human review and decision",
+      "execution_mode": "human",
+      "agent": "HumanReviewNode",
+      "server": "ATLAS",
+      "instructions": "Present invoice, PO, GRN, and matching diagnostics to human reviewer. Capture decision (ACCEPT/REJECT) and comments. If ACCEPT, route to RECONCILE. If REJECT, route to COMPLETE with MANUAL_HANDOFF status.",
+      "input_objects": ["invoice_new", "matching_result", "checkpoint"],
+      "output_objects": ["approval_status"],
+      "tools": [
+        {"name": "HumanUI", "config_ref": "{{APP_URL}}"},
+        {"name": "Auth", "config_ref": "{{AUTH_KEY}}"}
+      ],
+      "output_schema": {
+        "human_decision": "string",
+        "reviewer_id": "string",
+        "reviewer_notes": "string",
+        "resume_token": "string",
+        "next_stage": "string"
+      },
+      "decision_branches": [
+        {
+          "condition": "human_decision == 'ACCEPT'",
+          "next_stage": "RECONCILE"
+        },
+        {
+          "condition": "human_decision == 'REJECT'",
+          "next_stage": "COMPLETE",
+          "note": "Mark as MANUAL_HANDOFF"
+        }
+      ],
+      "behavioral_hints": [
+        "Provide clear summary of why human review is required",
+        "Include suggested actions (approve, reject, request clarification)",
+        "Capture reviewer identity, decision, comments, and timestamp",
+        "Support audit-friendly view"
+      ]
+    },
+    {
+      "id": "RECONCILE",
+      "stage_type": "CREATE",
+      "label": "Build accounting entries",
+      "execution_mode": "robotic",
+      "agent": "ReconciliationNode",
+      "server": "COMMON",
+      "instructions": "Create accounting journal entries (debits/credits) and reconciliation report. Build payable/receivable ledger entries.",
+      "input_objects": ["invoice_new", "matching_result", "approval_status"],
+      "output_objects": ["accounting_journal_entry"],
+      "tools": [
+        {"name": "AccountingEngine", "config_ref": "{{ACCT_KEY}}"},
+        {"name": "COMMON_utils", "config_ref": "{{COMMON_KEY}}"}
+      ],
+      "output_schema": {
+        "accounting_entries": "array",
+        "reconciliation_report": "object"
+      },
+      "behavioral_hints": [
+        "Include debits/credits, GL account codes, currency, and amounts",
+        "Validate created objects against schemas",
+        "Log creation event with timestamp"
+      ]
+    },
+    {
+      "id": "APPROVE",
+      "stage_type": "DECIDE",
+      "label": "Apply approval policy",
+      "execution_mode": "robotic",
+      "agent": "ApprovalNode",
+      "server": "ATLAS",
+      "instructions": "Apply approval policies. Auto-approve if amount <= threshold, escalate if amount > threshold.",
+      "input_objects": ["invoice_new", "accounting_journal_entry"],
+      "output_objects": ["approval_status"],
+      "tools": [
+        {"name": "WorkflowEngine", "config_ref": "{{WF_KEY}}"}
+      ],
+      "output_schema": {
+        "approval_status": "string",
+        "approver_id": "string"
+      },
+      "behavioral_hints": [
+        "Set decision results explicitly (approval_status, approver_id)",
+        "Record decision_trace with timestamps"
+      ]
+    },
+    {
+      "id": "POSTING",
+      "stage_type": "DO",
+      "label": "Post to ERP and schedule payment",
+      "execution_mode": "robotic",
+      "agent": "PostingNode",
+      "server": "ATLAS",
+      "instructions": "Post journal entries to ERP/AP. Schedule payment. Execute real-world actions.",
+      "input_objects": ["accounting_journal_entry", "approval_status"],
+      "output_objects": ["accounting_journal_entry", "payment_instruction"],
+      "tools": [
+        {"name": "BigtoolPicker", "capability": "erp_connector", "pool_hint": ["sap_sandbox", "netsuite", "mock_erp"]},
+        {"name": "Payments", "config_ref": "{{PAY_KEY}}"}
+      ],
+      "output_schema": {
+        "posted": "boolean",
+        "erp_txn_id": "string",
+        "scheduled_payment_id": "string"
+      },
+      "behavioral_hints": [
+        "Include exact outbound payloads and confirmations",
+        "Make actions idempotent with idempotency_key",
+        "Log actor, tool used, timestamps, and outcome"
+      ]
+    },
+    {
+      "id": "NOTIFY",
+      "stage_type": "DO",
+      "label": "Send notifications",
+      "execution_mode": "robotic",
+      "agent": "NotifyNode",
+      "server": "ATLAS",
+      "instructions": "Send notifications to vendor and internal finance team via email/slack.",
+      "input_objects": ["invoice_new", "approval_status", "payment_instruction"],
+      "output_objects": ["processing_notification"],
+      "tools": [
+        {"name": "BigtoolPicker", "capability": "email", "pool_hint": ["sendgrid", "resend", "ses"]},
+        {"name": "BigtoolPicker", "capability": "notification", "pool_hint": ["slack", "discord"]},
+        {"name": "Messaging", "config_ref": "{{SLACK_KEY}}"}
+      ],
+      "output_schema": {
+        "notify_status": "object",
+        "notified_parties": "array"
+      },
+      "behavioral_hints": [
+        "Send processing_notification with recipients, timestamp, invoice_id",
+        "Log notification statuses"
+      ]
+    },
+    {
+      "id": "COMPLETE",
+      "stage_type": "COMPLETE",
+      "label": "Emit final output",
+      "execution_mode": "robotic",
+      "agent": "CompleteNode",
+      "server": "COMMON",
+      "instructions": "Produce final structured payload and audit log entries. Mark workflow completed. Emit approval_status to downstream systems.",
+      "input_objects": ["invoice_new", "approval_status", "payment_instruction", "processing_notification"],
+      "output_objects": ["approval_status", "processing_notification", "audit_log"],
+      "tools": [
+        {"name": "BigtoolPicker", "capability": "db", "pool_hint": ["postgres", "sqlite", "dynamodb"]}
+      ],
+      "output_schema": {
+        "final_payload": "object",
+        "audit_log": "array",
+        "status": "string",
+        "lifecycle_state": "COMPLETE"
+      },
+      "post_conditions": [
+        "If approval_status == 'ACCEPTED' then processing_notification.status = 'notified'",
+        "If approval_status == 'REJECTED' then processing_notification.status = 'escalated'"
+      ],
+      "behavioral_hints": [
+        "Emit final processing_notification payload",
+        "Produce immutable audit entry",
+        "Mark records with lifecycle_state='COMPLETE'"
+      ]
+    }
+  ],
+  
+  "error_handling": {
+    "retry_policy": {"max_retries": 3, "backoff_seconds": 2},
+    "on_unrecoverable_error": {"action": "persist_and_fail", "notify": ["ops_team"]}
+  },
+  
+  "human_review_api_contract": {
+    "list_pending_endpoint": {
+      "path": "/human-review/pending",
+      "method": "GET",
+      "response_schema": {
+        "items": [
+          {
+            "checkpoint_id": "string",
+            "invoice_id": "string",
+            "vendor_name": "string",
+            "amount": "number",
+            "created_at": "string",
+            "reason_for_hold": "string",
+            "review_url": "string"
+          }
+        ]
+      }
+    },
+    "decision_endpoint": {
+      "path": "/human-review/decision",
+      "method": "POST",
+      "request_schema": {
+        "checkpoint_id": "string",
+        "decision": "string",
+        "notes": "string",
+        "reviewer_id": "string"
+      },
+      "response_schema": {
+        "resume_token": "string",
+        "next_stage": "string"
+      }
+    }
+  },
+  
+  "bigtool_pools": {
+    "ocr": ["google_vision", "tesseract", "aws_textract", "ocr_space"],
+    "enrichment": ["clearbit", "hunter_io", "people_data_labs", "vendor_db"],
+    "erp_connector": ["sap_sandbox", "netsuite", "mock_erp"],
+    "db": ["postgres", "sqlite", "dynamodb"],
+    "email": ["sendgrid", "resend", "ses"],
+    "notification": ["slack", "discord"],
+    "storage": ["s3", "gcs", "local_fs"]
+  },
+  
+  "notes": "This workflow aligns with the Analytos 3-Way Matching Spine framework. Stages use execution_mode (robotic/agentic/human) and follow the stage_type definitions (INTAKE, UNDERSTAND, PREPARE, DECIDE, REVIEW, CREATE, DO, COMPLETE, WAIT). Object connectors map to Bigtool capabilities."
+}
