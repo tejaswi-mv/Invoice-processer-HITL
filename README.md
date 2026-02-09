@@ -14,20 +14,6 @@ A production-ready **LangGraph Agent** that models an Invoice Processing workflo
 
 ## 🎯 Key Features
 
-### Workflow Stages (12 Total)
-
-| Stage | Mode | Description | Server |
-|-------|------|-------------|--------|
-| **INTAKE** | Deterministic | Accept & validate invoice payload | COMMON |
-| **UNDERSTAND** | Deterministic | OCR extraction via real API | ATLAS |
-| **PREPARE** | Deterministic | Vendor normalization & enrichment | COMMON + ATLAS |
-| **RETRIEVE** | Deterministic | Fetch PO, GRN, history from ERP | ATLAS |
-| **MATCH_TWO_WAY** | Deterministic | 2-way matching (Invoice vs PO) | COMMON |
-| **CHECKPOINT_HITL** | Deterministic | Create checkpoint for human review | COMMON |
-| **HITL_DECISION** | Non-deterministic | Process human accept/reject decision | ATLAS |
-| **RECONCILE** | Deterministic | Build accounting entries | COMMON |
-| **APPROVE** | Deterministic | Apply approval policies | ATLAS |
-| **POSTING** | Deterministic | Post to ERP, schedule payment | ATLAS |
 | **NOTIFY** | Deterministic | Send notifications (email/slack) | ATLAS |
 | **COMPLETE** | Deterministic | Finalize workflow, produce audit log | COMMON |
 
